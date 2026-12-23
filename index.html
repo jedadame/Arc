@@ -183,6 +183,36 @@ const TOPICS = [
   "What fear are you currently facing?",
   "Why do most people never reach their potential?",
   "What's the hardest thing you've ever done?",
+  "Sell me the last thing you ate like it's an infomercial.",
+  "Pitch a new Olympic sport.",
+  "Explain how to do a windmill to someone who's never seen breaking.",
+  "Defend the worst food combo you secretly like.",
+  "What would your walkout song be and why?",
+  "You're a sports commentator. Narrate your morning.",
+  "Convince me pineapple does or doesn't belong on pizza.",
+  "If your brothers had a reality show, what would it be called?",
+  "Describe a movie plot badly and make me guess it.",
+  "What superpower would be the most useless, and why do you want it anyway?",
+  "Roast your past self from 3 years ago (lovingly).",
+  "Teach me something you know way too much about.",
+  "You just won a cypher battle. Give your victory speech.",
+  "Make up a holiday and explain how we celebrate it.",
+  "What's the best piece of advice you ever ignored?",
+  "Explain your job or major to a 5-year-old.",
+  "You're opening a restaurant. What's the name and the menu?",
+  "Hype yourself up like you're about to fight for a title.",
+  "What's a hill you'll die on?",
+  "Describe your dream city to live in.",
+  "Give a TED talk on why naps are underrated.",
+  "Tell the story of your most embarrassing moment as if it was epic.",
+  "If you could master any skill overnight, what would it be?",
+  "Pitch your content channel to a big brand sponsor.",
+  "What would you do with a free year and unlimited money?",
+  "Order a full meal in Spanish, then explain what you ordered.",
+  "Review your own day like a food critic.",
+  "Who's the GOAT of anything, and defend your pick.",
+  "Explain the plot of your life so far as a movie trailer.",
+  "What's one thing you'd change about your school, and how?",
 ];
 
 const INIT_HABITS = [];
@@ -445,6 +475,11 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
   const toggleTask = (id) => setTasks(ts => ts.map(t => t.id === id ? { ...t, done: !t.done } : t));
   const addTask = () => { if (!newTask.trim()) return; setTasks(ts => [...ts, { id: Date.now(), text: newTask, done: false, carry: false, missedDays: 0 }]); setNewTask(""); };
   const deleteTask = (id) => setTasks(ts => ts.filter(t => t.id !== id));
+  // Inline editing: tap a task's text to rename it.
+  const [editingId, setEditingId] = useState(null);
+  const [editingText, setEditingText] = useState("");
+  const startEditTask = (t) => { setEditingId(t.id); setEditingText(t.text); };
+  const saveEditTask = () => { const v = editingText.trim(); if (v) setTasks(ts => ts.map(t => t.id === editingId ? { ...t, text: v } : t)); setEditingId(null); };
   const taskReorder = useReorder(tasks.length, (from, to) => setTasks(ts => reorderArray(ts, from, to)));
   const toggleHabitDone = (id) => setHabitsDone(s => ({ ...s, [id]: !s[id] }));
 
@@ -459,6 +494,38 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
   const handleJournalPhoto = (e) => { const file = e.target.files?.[0]; if (!file) return; const r = new FileReader(); r.onload = () => setJournalPhoto(r.result); r.readAsDataURL(file); setShowAttachMenu(false); };
   const handleVideo = (e) => { const file = e.target.files?.[0]; if (!file) return; setVideo(URL.createObjectURL(file)); setShowAttachMenu(false); };
   const removeVideo = () => setVideo(null);
+  // Voice typing (speech → text) and read aloud (text → speech) for the journal.
+  const [dictating, setDictating] = useState(false);
+  const [reading, setReading] = useState(false);
+  const recogRef = useRef(null);
+  const startDictation = () => {
+    setShowAttachMenu(false);
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { alert("Voice typing isn't supported here. Tap the mic on your keyboard to dictate instead."); return; }
+    const r = new SR(); recogRef.current = r;
+    r.lang = "en-US"; r.continuous = true; r.interimResults = true;
+    const base = journalText.trim();
+    r.onresult = (e) => {
+      let said = "";
+      for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript;
+      setJournalText((base ? base + " " : "") + said.trim());
+    };
+    r.onerror = (e) => { setDictating(false); if (e.error === "not-allowed") alert("Microphone access was denied. Allow it in your settings, or use the mic on your keyboard."); };
+    r.onend = () => setDictating(false);
+    try { r.start(); setDictating(true); } catch { setDictating(false); }
+  };
+  const stopDictation = () => { if (recogRef.current) recogRef.current.stop(); setDictating(false); };
+  const readAloud = () => {
+    setShowAttachMenu(false);
+    if (!window.speechSynthesis) { alert("Read aloud isn't supported on this device."); return; }
+    if (!journalText.trim()) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(journalText);
+    u.onend = () => setReading(false); u.onerror = () => setReading(false);
+    window.speechSynthesis.speak(u); setReading(true);
+  };
+  const stopReading = () => { if (window.speechSynthesis) window.speechSynthesis.cancel(); setReading(false); };
+  useEffect(() => () => { try { recogRef.current && recogRef.current.stop(); window.speechSynthesis && window.speechSynthesis.cancel(); } catch {} }, []);
   const addMusicTag = () => { const val = window.prompt("Song or artist"); if (val && val.trim()) setMusicTag(val.trim()); setShowAttachMenu(false); };
   const rerollTopic = () => setTopic(TOPICS[Math.floor(Math.random() * TOPICS.length)]);
   const resetAudio = () => { setAudioBlob(null); setAudioTimer(0); };
@@ -592,12 +659,18 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
         </div>
         <div ref={taskReorder.containerRef}>
         {tasks.map((t, i) => (
-          <div key={t.id} className="row-tap" onClick={() => toggleTask(t.id)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 6px", margin: "0 -6px", borderBottom: i < tasks.length - 1 ? `1px solid ${C.border}` : "none", cursor: "pointer", ...taskReorder.rowStyle(i) }}>
+          <div key={t.id} className="row-tap" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 6px", margin: "0 -6px", borderBottom: i < tasks.length - 1 ? `1px solid ${C.border}` : "none", ...taskReorder.rowStyle(i) }}>
             <DragHandle reorder={taskReorder} index={i} />
-            <div className="check-box" style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, border: `2px solid ${t.done ? C.yellow : C.borderMid}`, background: t.done ? C.yellow : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <div className="check-box" onClick={() => toggleTask(t.id)} role="checkbox" aria-checked={t.done} style={{ cursor: "pointer", width: 22, height: 22, borderRadius: 6, flexShrink: 0, border: `2px solid ${t.done ? C.yellow : C.borderMid}`, background: t.done ? C.yellow : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>
               {t.done && <span style={{ fontSize: 11, color: "#000", fontWeight: 900, lineHeight: 1 }}>✓</span>}
             </div>
-            <span style={{ flex: 1, fontSize: 14, fontWeight: 600, color: t.done ? C.textDim : C.text, textDecoration: t.done ? "line-through" : "none" }}>{t.text}</span>
+            {editingId === t.id ? (
+              <input value={editingText} autoFocus onChange={e => setEditingText(e.target.value)} onBlur={saveEditTask}
+                onKeyDown={e => { if (e.key === "Enter") saveEditTask(); if (e.key === "Escape") setEditingId(null); }}
+                style={{ flex: 1, background: C.bgRaised, border: `1px solid ${C.yellow}66`, borderRadius: 6, padding: "6px 8px", color: C.text, fontSize: 14, fontWeight: 600, fontFamily: "inherit", outline: "none" }} />
+            ) : (
+              <span onClick={() => startEditTask(t)} title="Tap to edit" style={{ flex: 1, fontSize: 14, fontWeight: 600, cursor: "text", color: t.done ? C.textDim : C.text, textDecoration: t.done ? "line-through" : "none" }}>{t.text}</span>
+            )}
             {t.carry && !t.done && <span title={`Missed ${t.missedDays || 1} day${(t.missedDays || 1) > 1 ? "s" : ""}`} style={{ fontSize: 10, fontWeight: 800, color: "#fff", background: C.red, borderRadius: 999, minWidth: 16, height: 16, padding: "0 5px", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{t.missedDays || 1}</span>}
             <button onClick={(e) => { e.stopPropagation(); deleteTask(t.id); }} style={{ background: "transparent", border: "none", color: C.textDim, fontSize: 16, cursor: "pointer", flexShrink: 0, padding: "2px 4px", lineHeight: 1 }}>×</button>
           </div>
@@ -652,11 +725,14 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
         <div style={{ position: "fixed", inset: 0, background: C.bg, zIndex: 200, overflowY: "auto", maxWidth: 430, margin: "0 auto" }}>
           <div style={{ padding: "calc(16px + env(safe-area-inset-top,0px)) 16px 40px" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-              <button onClick={() => { setExpanded(false); setShowAttachMenu(false); }} style={iconBtnStyle}>←</button>
+              <button onClick={() => { setExpanded(false); setShowAttachMenu(false); stopDictation(); stopReading(); }} style={iconBtnStyle}>←</button>
               <div style={{ position: "relative" }}>
                 <button onClick={() => setShowAttachMenu(v => !v)} style={iconBtnStyle}>⋯</button>
                 {showAttachMenu && (
                   <div style={{ position: "absolute", top: 42, right: 0, background: C.bgRaised, border: `1px solid ${C.borderMid}`, borderRadius: 12, padding: 6, zIndex: 20, display: "flex", flexDirection: "column", minWidth: 170, boxShadow: "0 8px 28px rgba(0,0,0,0.5)" }}>
+                    <button onClick={dictating ? () => { stopDictation(); setShowAttachMenu(false); } : startDictation} style={{ background: "transparent", border: "none", color: C.text, fontSize: 13, fontWeight: 600, textAlign: "left", padding: "10px 10px", cursor: "pointer", borderRadius: 8, fontFamily: "inherit" }}>{dictating ? "⏹ Stop voice typing" : "🎙 Voice type"}</button>
+                    <button onClick={reading ? () => { stopReading(); setShowAttachMenu(false); } : readAloud} style={{ background: "transparent", border: "none", color: C.text, fontSize: 13, fontWeight: 600, textAlign: "left", padding: "10px 10px", cursor: "pointer", borderRadius: 8, fontFamily: "inherit" }}>{reading ? "⏹ Stop reading" : "🔊 Read aloud"}</button>
+                    <div style={{ height: 1, background: C.border, margin: "4px 6px" }} />
                     {settings.journalPhoto && <button onClick={() => journalPhotoInputRef.current && journalPhotoInputRef.current.click()} style={{ background: "transparent", border: "none", color: C.text, fontSize: 13, fontWeight: 600, textAlign: "left", padding: "10px 10px", cursor: "pointer", borderRadius: 8, fontFamily: "inherit" }}>📷 Add Photo</button>}
                     {settings.video && <button onClick={() => journalVideoInputRef.current && journalVideoInputRef.current.click()} style={{ background: "transparent", border: "none", color: C.text, fontSize: 13, fontWeight: 600, textAlign: "left", padding: "10px 10px", cursor: "pointer", borderRadius: 8, fontFamily: "inherit" }}>🎬 Add Video</button>}
                     {settings.music && <button onClick={addMusicTag} style={{ background: "transparent", border: "none", color: C.text, fontSize: 13, fontWeight: 600, textAlign: "left", padding: "10px 10px", cursor: "pointer", borderRadius: 8, fontFamily: "inherit" }}>🎵 Add Song</button>}
@@ -666,8 +742,13 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
                 <input ref={journalVideoInputRef} type="file" accept="video/*" onChange={handleVideo} style={{ display: "none" }} />
               </div>
             </div>
+            {(dictating || reading) && (
+              <button onClick={dictating ? stopDictation : stopReading} style={{ display: "flex", alignItems: "center", gap: 8, background: C.red + "18", border: `1px solid ${C.red}55`, color: C.text, borderRadius: 99, padding: "8px 14px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", marginBottom: 14 }}>
+                <span style={{ width: 8, height: 8, borderRadius: "50%", background: C.red }} />{dictating ? "Listening… tap to stop" : "Reading aloud… tap to stop"}
+              </button>
+            )}
             <JournalFullEditor {...fullEditorProps} />
-            <button onClick={() => { saveEntry(); setExpanded(false); }} style={{ width: "100%", marginTop: 20, padding: "15px 0", borderRadius: 14, background: C.yellow, color: "#000", border: "none", fontWeight: 900, fontSize: 16, cursor: "pointer", fontFamily: "inherit" }}>
+            <button onClick={() => { stopDictation(); stopReading(); saveEntry(); setExpanded(false); }} style={{ width: "100%", marginTop: 20, padding: "15px 0", borderRadius: 14, background: C.yellow, color: "#000", border: "none", fontWeight: 900, fontSize: 16, cursor: "pointer", fontFamily: "inherit" }}>
               Save Entry
             </button>
           </div>
