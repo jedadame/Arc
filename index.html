@@ -317,7 +317,7 @@ function ReflectCard({ mood, setMood, journalText, setJournalText, progressPhoto
   const moodEmoji = mood >= 8 ? "🔥" : mood >= 6 ? "😐" : "💀";
   return (
     <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 14, paddingBottom: 14, borderBottom: `1px solid ${C.border}` }}>
+      {settings.showMood !== false && <div style={{ display: "flex", alignItems: "center", gap: 14, paddingBottom: 14, borderBottom: `1px solid ${C.border}`, marginBottom: 14 }}>
         <span style={{ fontSize: 32 }}>{moodEmoji}</span>
         <div style={{ flex: 1 }}>
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
@@ -326,12 +326,12 @@ function ReflectCard({ mood, setMood, journalText, setJournalText, progressPhoto
           </div>
           <input type="range" min={1} max={10} value={mood} onChange={e => setMood(+e.target.value)} style={{ width: "100%", accentColor: C.yellow, cursor: "pointer" }} />
         </div>
-      </div>
+      </div>}
 
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14 }}>
+      {settings.showWeight !== false && <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 2 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: C.textMid, width: 84, flexShrink: 0 }}>Bodyweight</span>
         <input type="number" inputMode="decimal" value={weightInput} onChange={e => setWeightInput(e.target.value)} placeholder="optional, lbs" style={{ flex: 1, background: C.bgRaised, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 10px", color: C.text, fontSize: 13, outline: "none", fontFamily: "inherit" }} />
-      </div>
+      </div>}
 
       <div style={{ marginTop: 16 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -364,7 +364,7 @@ function ReflectCard({ mood, setMood, journalText, setJournalText, progressPhoto
         <div style={{ marginTop: 16 }}>
           <Label style={{ marginBottom: 8 }}>Voice note</Label>
           <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
-            {[["day", "🎙 Day recap"], ["impromptu", "🎤 60s drill"]].map(([m, l]) => (
+            {[["day", "🎙 Day recap"], ["impromptu", "🎤 60s speaking drill"]].map(([m, l]) => (
               <button key={m} onClick={() => setAudioMode(m)} style={{ flex: 1, padding: "8px 0", borderRadius: 10, background: audioMode === m ? C.yellow : C.bgRaised, color: audioMode === m ? "#000" : C.textMid, border: `1px solid ${audioMode === m ? C.yellow : C.border}`, fontWeight: 700, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>{l}</button>
             ))}
           </div>
@@ -442,7 +442,7 @@ let _schedCache = null;
 const scheduleHtml = () => _schedCache || (_schedCache = new TextDecoder().decode(Uint8Array.from(atob(SCHEDULE_B64), c => c.charCodeAt(0))));
 
 // ─── HOME TAB ────────────────────────────────────────────────────────────────
-function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journalEntries, addEntry, addWeight }) {
+function HomeTab({ habits, setHabits, goals, setGoals, settings, setSettings, onOpenSettings, goToDay, journalEntries, addEntry, addWeight }) {
   const draft = loadDraft();
   const [tasks, setTasks] = useState(draft?.tasks ?? []);
   const [newTask, setNewTask] = useState("");
@@ -492,8 +492,9 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
 
   const handleProgressPhoto = (e) => { const file = e.target.files?.[0]; if (!file) return; const r = new FileReader(); r.onload = () => setProgressPhoto(r.result); r.readAsDataURL(file); };
   const handleJournalPhoto = (e) => { const file = e.target.files?.[0]; if (!file) return; const r = new FileReader(); r.onload = () => setJournalPhoto(r.result); r.readAsDataURL(file); setShowAttachMenu(false); };
-  const handleVideo = (e) => { const file = e.target.files?.[0]; if (!file) return; setVideo(URL.createObjectURL(file)); setShowAttachMenu(false); };
-  const removeVideo = () => setVideo(null);
+  const [videoFile, setVideoFile] = useState(null);
+  const handleVideo = (e) => { const file = e.target.files?.[0]; if (!file) return; setVideo(URL.createObjectURL(file)); setVideoFile(file); setShowAttachMenu(false); };
+  const removeVideo = () => { setVideo(null); setVideoFile(null); };
   // Voice typing (speech → text) and read aloud (text → speech) for the journal.
   const [dictating, setDictating] = useState(false);
   const [reading, setReading] = useState(false);
@@ -567,11 +568,7 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
   // until Save. Tomorrow this draft is ignored (see loadDraft) and a fresh one
   // starts, since tasks and mood are meant to be for today only.
   useEffect(() => {
-    try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        day: TODAY.toDateString(), tasks, mood, journalText, habitsDone, weightInput, progressPhoto, journalPhoto, musicTag,
-      }));
-    } catch {}
+    kvSave("draft", { day: TODAY.toDateString(), tasks, mood, journalText, habitsDone, weightInput, progressPhoto, journalPhoto, musicTag });
   }, [tasks, mood, journalText, habitsDone, weightInput, progressPhoto, journalPhoto, musicTag]);
 
   // Builds a snapshot of today (mood, journal text, which habits/tasks were
@@ -587,23 +584,39 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
     // entry still shows the right habit even if it's later renamed or deleted.
     const habitsSnapshot = habits.map(h => ({ id: h.id, name: h.name, icon: h.icon, done: !!habitsDone[h.id] }));
     const hit = habitsSnapshot.filter(h => h.done).length;
+    const id = Date.now();
+    // Save photos / voice note / video as real files alongside the entry.
+    const media = { photos: [] };
+    if (progressPhoto) { const k = `photo-${id}-p`; media.photos.push(k); mediaPut(k, progressPhoto); }
+    if (journalPhoto) { const k = `photo-${id}-j`; media.photos.push(k); mediaPut(k, journalPhoto); }
+    if (audioBlob) { media.audio = `audio-${id}`; mediaPut(media.audio, audioBlob); }
+    if (videoFile) { media.video = `video-${id}`; mediaPut(media.video, videoFile); }
     addEntry({
-      id: Date.now(), date: new Date(), mood, text: journalText,
+      id, date: new Date(), mood, text: journalText, media, musicTag,
       words: journalText.split(/\s+/).filter(Boolean).length,
       habitsSnapshot, habitsDone: hit, habitsTotal: habits.length,
       tasksSnapshot: tasks.map(t => ({ text: t.text, done: t.done })),
       hasPhoto: !!(progressPhoto || journalPhoto), hasAudio: !!audioBlob, audioDuration,
     });
-    // Habit streaks are a once-a-day thing, so only bump them the first time
-    // you save today — otherwise logging a second entry would double-count.
-    if (isFirstEntryToday && habits.length) setHabits(hs => hs.map(h => habitsDone[h.id] ? { ...h, streak: h.streak + 1 } : { ...h, streak: 0 }));
+    // Habit streaks are now worked out from saved entries (see habitStreak),
+    // so missed days correctly break them.
     const w = parseFloat(weightInput);
     if (!isNaN(w)) addWeight({ date: new Date(TODAY), weight: w });
     setJournalText(""); setMood(5); setJournalPhoto(null); resetAudio(); removeVideo(); setMusicTag("");
     setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setTimeout(() => setSaved(false), 3500);
   };
 
+  const collapsed = settings.collapsed || {};
+  const toggleSection = (k) => setSettings(s => ({ ...s, collapsed: { ...(s.collapsed || {}), [k]: !(s.collapsed || {})[k] } }));
+  const SectionHead = ({ k, children, right }) => (
+    <div onClick={() => toggleSection(k)} className="row-tap" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 22, marginBottom: 10, cursor: "pointer", padding: "2px 0" }}>
+      <Label style={{ marginBottom: 0 }}>{children}</Label>
+      <span style={{ display: "flex", alignItems: "center", gap: 8 }}>{right}<span style={{ fontSize: 11, color: C.textDim, transform: collapsed[k] ? "rotate(-90deg)" : "none", transition: "transform .15s" }}>▼</span></span>
+    </div>
+  );
+  const daysSinceBackup = (() => { try { const t = localStorage.getItem(BACKUP_KEY); return t ? Math.floor((Date.now() - +t) / 86400000) : null; } catch { return null; } })();
+  const backupDue = journalEntries.length >= 3 && (daysSinceBackup === null || daysSinceBackup >= 7);
   const reflectProps = { mood, setMood, journalText, setJournalText, progressPhoto, setProgressPhoto, handleProgressPhoto, settings, onExpand: () => setExpanded(true), recording, audioBlob, audioTimer, audioDuration, audioMode, setAudioMode, topic, setTopic, rerollTopic, startRec, stopRec, resetAudio, weightInput, setWeightInput };
   const fullEditorProps = { journalText, setJournalText, journalPhoto, setJournalPhoto, video, removeVideo, musicTag, setMusicTag };
 
@@ -630,7 +643,13 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
         <button onClick={() => setShowSched(true)} aria-label="Training schedule" style={{ ...iconBtnStyle, width: 44, height: 44, fontSize: 20, borderRadius: 12 }}>🗓</button>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 20 }}>
+      {backupDue && (
+        <div className="row-tap" onClick={onOpenSettings} style={{ display: "flex", alignItems: "center", gap: 10, background: C.yellowGlow, border: `1px solid ${C.yellow}44`, borderRadius: 12, padding: "10px 12px", marginBottom: 14, cursor: "pointer" }}>
+          <span style={{ fontSize: 18 }}>💾</span>
+          <div style={{ flex: 1, fontSize: 12, color: C.text, lineHeight: 1.4 }}><strong>Back up your journal.</strong> {daysSinceBackup === null ? "You haven't made a backup yet." : `Last backup ${daysSinceBackup} days ago.`} Tap to open Settings.</div>
+        </div>
+      )}
+      {settings.showWeek !== false && <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 20 }}>
         <button onClick={() => setWeekOffset(o => o - 1)} style={{ ...iconBtnStyle, width: 26, height: 26, fontSize: 13 }}>‹</button>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 4, flex: 1 }}>
           {weekDays.map((d, i) => (
@@ -642,9 +661,10 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
           ))}
         </div>
         <button onClick={() => setWeekOffset(o => Math.min(0, o + 1))} disabled={weekOffset >= 0} style={{ ...iconBtnStyle, width: 26, height: 26, fontSize: 13, opacity: weekOffset >= 0 ? 0.3 : 1, cursor: weekOffset >= 0 ? "default" : "pointer" }}>›</button>
-      </div>
+      </div>}
 
-      <SL>Tasks</SL>
+      <SectionHead k="tasks" right={<span style={{ fontSize: 10, fontWeight: 700, color: C.textDim }}>{done}/{tasks.length}</span>}>Tasks</SectionHead>
+      {!collapsed.tasks && <>
       {tasks.filter(t => t.carry && !t.done).length > 0 && <div style={{ fontSize: 11, color: C.yellowDim, fontWeight: 600, marginBottom: 8 }}>↩ {tasks.filter(t => t.carry && !t.done).length} carried over, unfinished</div>}
       <Card>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
@@ -682,13 +702,16 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
           <button onClick={addTask} style={{ background: C.yellow, color: "#000", border: "none", borderRadius: 8, width: 36, fontWeight: 900, fontSize: 18, cursor: "pointer", flexShrink: 0 }}>+</button>
         </div>
       </Card>
+      </>}
 
-      <SL>Habits</SL>
+      {settings.showHabits !== false && <>
+      <SectionHead k="habits">Habits</SectionHead>
+      {!collapsed.habits && <>
       <Card>
         {habits.map((h, i) => (
           <div key={h.id} className="row-tap" onClick={() => toggleHabitDone(h.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 6px", margin: "0 -6px", borderBottom: i < habits.length - 1 ? `1px solid ${C.border}` : "none", cursor: "pointer" }}>
             <span style={{ fontSize: 18 }}>{h.icon}</span>
-            <div style={{ flex: 1 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{h.name}</div><div style={{ fontSize: 11, color: C.yellow, marginTop: 2 }}>🔥 {h.streak}d</div></div>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{h.name}</div><div style={{ fontSize: 11, color: C.yellow, marginTop: 2 }}>🔥 {habitStreak(h.id, journalEntries, !!habitsDone[h.id])}d</div></div>
             <div className="check-box" style={{ width: 24, height: 24, borderRadius: 7, border: `2px solid ${habitsDone[h.id] ? C.yellow : C.borderMid}`, background: habitsDone[h.id] ? C.yellow : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               {habitsDone[h.id] && <span style={{ fontSize: 12, color: "#000", fontWeight: 900 }}>✓</span>}
             </div>
@@ -696,13 +719,12 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
         ))}
         {habits.length === 0 && <div style={{ fontSize: 12, color: C.textDim, padding: "8px 0" }}>No habits yet — add some from the You tab.</div>}
       </Card>
+      </>}
+      </>}
 
-      {/* Q{n} Goals — just a reminder here, deliberately styled as tags rather
-          than a checklist. Checking them off happens on the You tab, not here. */}
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginTop: 22, marginBottom: 9 }}>
-        <Label style={{ marginBottom: 0 }}>Q{CURRENT_QUARTER} Goals</Label>
-        <span style={{ fontSize: 10, fontWeight: 700, color: C.textDim }}>{QUARTER_DAYS_LEFT}d left</span>
-      </div>
+      {settings.showGoals !== false && <>
+      <SectionHead k="goals" right={<span style={{ fontSize: 10, fontWeight: 700, color: C.textDim }}>{QUARTER_DAYS_LEFT}d left</span>}>Q{CURRENT_QUARTER} Goals</SectionHead>
+      {!collapsed.goals && <>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 12 }}>
         {goals.map((g) => (
           <span key={g.id} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 13px", borderRadius: 99, background: g.done ? C.green + "18" : C.bgCard, border: `1px solid ${g.done ? C.green + "55" : C.borderMid}`, fontSize: 12, fontWeight: 700, color: g.done ? C.green : C.text, textDecoration: g.done ? "line-through" : "none" }}>
@@ -711,15 +733,20 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
         ))}
         {goals.length === 0 && <span style={{ fontSize: 11, color: C.textDim }}>No goals yet — add some from the You tab.</span>}
       </div>
+      </>}
+      </>}
 
-      <SL>Reflect</SL>
-      <Card>
+      <SectionHead k="reflect">Reflect</SectionHead>
+      {!collapsed.reflect && <Card>
         <ReflectCard {...reflectProps} />
-      </Card>
+      </Card>}
 
       <button onClick={saveEntry} style={{ width: "100%", marginTop: 8, padding: "15px 0", borderRadius: 14, background: saved ? C.green : C.yellow, color: "#000", border: "none", fontWeight: 900, fontSize: 16, cursor: "pointer", fontFamily: "inherit", transition: "background 0.3s" }}>
-        {saved ? "✓  Entry Saved" : "Save Today's Entry"}
+        {saved ? "✓  Saved — start another?" : "Save Today's Entry"}
       </button>
+      <div style={{ fontSize: 11, color: C.textDim, textAlign: "center", marginTop: 8, lineHeight: 1.5 }}>
+        {saved ? "Your journal is cleared for a new entry. Tasks and habits stay for today." : "Saves this entry and clears the journal. Tasks and habits stay for the day."}
+      </div>
 
       {expanded && (
         <div style={{ position: "fixed", inset: 0, background: C.bg, zIndex: 200, overflowY: "auto", maxWidth: 430, margin: "0 auto" }}>
@@ -768,6 +795,30 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, goToDay, journa
   );
 }
 
+// Shows an entry's saved photos, voice note, video and song.
+function EntryMedia({ entry }) {
+  const m = useEntryMedia(entry);
+  const hasSaved = entry.media && ((entry.media.photos || []).length || entry.media.audio || entry.media.video);
+  return (
+    <>
+      {m.photos.map((src, i) => <img key={i} src={src} alt="Entry photo" style={{ display: "block", width: "calc(100% - 32px)", margin: "16px 16px 0", maxHeight: 360, objectFit: "cover", borderRadius: 14 }} />)}
+      {m.video && <video src={m.video} controls playsInline style={{ display: "block", width: "calc(100% - 32px)", margin: "16px 16px 0", borderRadius: 14, background: "#000" }} />}
+      {m.audio && (
+        <div style={{ margin: "16px 16px 0", background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 14, padding: "12px 14px" }}>
+          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>🎙 Voice note{entry.audioDuration ? ` · ${fmtS(entry.audioDuration)}` : ""}</div>
+          <audio src={m.audio} controls style={{ width: "100%", height: 32 }} />
+        </div>
+      )}
+      {entry.musicTag && <div style={{ margin: "16px 16px 0" }}><Chip color={C.purple} size={12}>🎵 {entry.musicTag}</Chip></div>}
+      {!hasSaved && (entry.hasPhoto || entry.hasAudio) && (
+        <div style={{ margin: "16px 16px 0", fontSize: 11, color: C.textDim, background: C.bgCard, border: `1px dashed ${C.borderMid}`, borderRadius: 12, padding: "10px 12px" }}>
+          {entry.hasPhoto ? "📸 " : ""}{entry.hasAudio ? "🎙 " : ""}This older entry's attachments weren't saved (from before the storage upgrade).
+        </div>
+      )}
+    </>
+  );
+}
+
 // ─── JOURNAL TAB ────────────────────────────────────────────────────────────
 function JournalTab({ entries, jump, clearJump, goHome, deleteEntry, updateEntry }) {
   const [selectedEntry, setSelectedEntry] = useState(null);
@@ -791,7 +842,7 @@ function JournalTab({ entries, jump, clearJump, goHome, deleteEntry, updateEntry
   const [moodFilter, setMoodFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
 
-  const formatDate = (d) => { const diff = Math.floor((TODAY - d) / 86400000); if (diff === 0) return "Today"; if (diff === 1) return "Yesterday"; return `${MONTH_NAMES[d.getMonth()]} ${d.getDate()}`; };
+  const formatDate = (d) => { const diff = Math.round((dayStart(TODAY) - dayStart(d)) / 86400000); if (diff === 0) return "Today"; if (diff === 1) return "Yesterday"; return `${MONTH_NAMES[d.getMonth()]} ${d.getDate()}`; };
   const formatTime = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const moodColor = (m) => m >= 8 ? C.yellow : m >= 6 ? C.textMid : C.red;
   const moodEmoji = (m) => m >= 8 ? "🔥" : m >= 6 ? "😐" : "💀";
@@ -886,8 +937,7 @@ function JournalTab({ entries, jump, clearJump, goHome, deleteEntry, updateEntry
             </div>
           );
         })()}
-        {!editing && e.hasPhoto && <div style={{ margin: "16px 16px 0", height: 180, background: C.bgCard, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 8 }}><div style={{ fontSize: 40 }}>📸</div><div style={{ fontSize: 12, color: C.textDim }}>Progress photo · {formatDate(e.date)}</div></div>}
-        {!editing && e.hasAudio && <div style={{ margin: "16px 16px 0", display: "flex", alignItems: "center", gap: 12, background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 14, padding: "12px 14px" }}><div style={{ width: 36, height: 36, borderRadius: "50%", background: C.purple + "22", border: `1px solid ${C.purple}44`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>🎙</div><div><div style={{ fontSize: 12, fontWeight: 700 }}>Voice note</div><div style={{ fontSize: 11, color: C.textDim }}>{fmtS(e.audioDuration)}</div></div></div>}
+        {!editing && <EntryMedia entry={e} />}
         {!editing && <div style={{ padding: "16px 16px 0" }}><div style={{ fontSize: 15, color: C.text, lineHeight: 1.75 }}>{e.text}</div><div style={{ fontSize: 11, color: C.textDim, marginTop: 8 }}>{e.words} words</div></div>}
       </div>
     );
@@ -1006,7 +1056,7 @@ function HabitTracker({ habits, journalEntries }) {
         ))}
       </div>
       <div style={{ display: "flex", marginBottom: 14 }}>
-        {[["🔥" + habit.streak, "Current streak"], [rate + "%", "Last 30 days"], [trailingStreak + "d", "Trailing hits"]].map(([v, l]) => (
+        {[["🔥" + habitStreak(habit.id, journalEntries), "Current streak"], [rate + "%", "Last 30 days"], [trailingStreak + "d", "Trailing hits"]].map(([v, l]) => (
           <div key={l} style={{ textAlign: "center", flex: 1 }}>
             <div style={{ fontSize: 17, fontWeight: 900, color: l === "Trailing hits" ? C.green : C.text }}>{v}</div>
             <div style={{ fontSize: 9, color: C.textDim, marginTop: 2 }}>{l}</div>
@@ -1024,7 +1074,7 @@ function HabitTracker({ habits, journalEntries }) {
 }
 
 // ─── Settings panel ───────────────────────────────────────────────────────────
-function SettingsPanel({ settings, setSettings, onClose }) {
+function SettingsPanel({ settings, setSettings, onClose, journalEntries }) {
   const rows = [
     ["voice", "🎙", "Voice journaling", "Show the audio-note recorder"],
     ["photo", "📸", "Progress photo", "Show the daily progress photo in Reflect"],
@@ -1032,23 +1082,99 @@ function SettingsPanel({ settings, setSettings, onClose }) {
     ["video", "🎬", "Video attachments", "Allow videos in the journal entry"],
     ["music", "🎵", "Song tagging", "Tag a song/soundtrack to an entry"],
   ];
+  const homeRows = [
+    ["showWeek", "📅", "Week strip", "The row of days at the top"],
+    ["showHabits", "✅", "Habits", "Daily habit checklist"],
+    ["showGoals", "🎯", "Quarter goals", "Goal tags on Home (still on You tab)"],
+    ["showMood", "🙂", "Mood slider", "In Reflect"],
+    ["showWeight", "⚖️", "Bodyweight", "In Reflect"],
+  ];
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef(null);
+  const lastBackup = (() => { try { const t = localStorage.getItem(BACKUP_KEY); return t ? new Date(+t) : null; } catch { return null; } })();
+
+  const exportBackup = async () => {
+    setBusy(true); setStatus("Building backup…");
+    try {
+      const state = IDB_OK ? await DB.get("kv", "state") : JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      const draft = IDB_OK ? await DB.get("kv", "draft") : JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      const media = {};
+      if (IDB_OK) for (const k of await DB.keys("media")) { const v = await DB.get("media", k); media[k] = typeof v === "string" ? v : await blobToDataURL(v); }
+      const data = JSON.stringify({ app: "discipline-tracker", version: 2, exportedAt: new Date().toISOString(), state, draft, media });
+      const name = `discipline-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const file = new File([data], name, { type: "application/json" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "Discipline backup" });
+      } else {
+        const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+      try { localStorage.setItem(BACKUP_KEY, String(Date.now())); } catch {}
+      setStatus("✓ Backup saved. Keep it in Files or iCloud Drive.");
+    } catch (e) {
+      setStatus(e && e.name === "AbortError" ? "Backup cancelled." : "Couldn't make the backup. Try again.");
+    }
+    setBusy(false);
+  };
+  const importBackup = async (ev) => {
+    const f = ev.target.files && ev.target.files[0]; ev.target.value = "";
+    if (!f) return;
+    try {
+      const b = JSON.parse(await f.text());
+      if (!b || b.app !== "discipline-tracker" || !b.state) { setStatus("That file isn't a Discipline backup."); return; }
+      if (!window.confirm(`Restore backup from ${new Date(b.exportedAt).toLocaleDateString()}? This replaces everything currently in the app.`)) return;
+      setBusy(true); setStatus("Restoring…");
+      if (IDB_OK) {
+        await DB.clear("media");
+        for (const [k, v] of Object.entries(b.media || {})) await DB.set("media", k, k.startsWith("photo-") ? v : await dataURLToBlob(v));
+        await DB.set("kv", "state", b.state);
+        if (b.draft) await DB.set("kv", "draft", b.draft); else await DB.del("kv", "draft");
+      } else {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(b.state));
+        if (b.draft) localStorage.setItem(DRAFT_KEY, JSON.stringify(b.draft));
+      }
+      setStatus("✓ Restored. Reloading…");
+      setTimeout(() => location.reload(), 600);
+    } catch { setStatus("Couldn't read that backup file."); setBusy(false); }
+  };
+
+  const Row = ({ k, icon, label, desc, last }) => (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 0", borderBottom: last ? "none" : `1px solid ${C.border}` }}>
+      <span style={{ fontSize: 18 }}>{icon}</span>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>{label}</div>
+        <div style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>{desc}</div>
+      </div>
+      <Toggle on={settings[k] !== false} onClick={() => setSettings(s => ({ ...s, [k]: s[k] === false }))} />
+    </div>
+  );
+  const btn = { flex: 1, padding: "12px 0", borderRadius: 10, fontWeight: 800, fontSize: 13, cursor: "pointer", fontFamily: "inherit" };
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", zIndex: 300, display: "flex", alignItems: "flex-end", justifyContent: "center" }} onClick={onClose}>
-      <div onClick={e => e.stopPropagation()} style={{ width: "100%", maxWidth: 430, background: C.bgCard, borderTopLeftRadius: 20, borderTopRightRadius: 20, border: `1px solid ${C.border}`, padding: "20px 16px calc(24px + env(safe-area-inset-bottom,0px))" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ width: "100%", maxWidth: 430, maxHeight: "88vh", overflowY: "auto", background: C.bgCard, borderTopLeftRadius: 20, borderTopRightRadius: 20, border: `1px solid ${C.border}`, padding: "20px 16px calc(24px + env(safe-area-inset-bottom,0px))" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <div style={{ fontSize: 18, fontWeight: 900 }}>Settings</div>
           <button onClick={onClose} style={iconBtnStyle}>✕</button>
         </div>
-        {rows.map(([key, icon, label, desc], i) => (
-          <div key={key} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 0", borderBottom: i < rows.length - 1 ? `1px solid ${C.border}` : "none" }}>
-            <span style={{ fontSize: 18 }}>{icon}</span>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>{label}</div>
-              <div style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>{desc}</div>
-            </div>
-            <Toggle on={settings[key]} onClick={() => setSettings(s => ({ ...s, [key]: !s[key] }))} />
-          </div>
-        ))}
+
+        <Label style={{ marginTop: 10, marginBottom: 2 }}>Backup</Label>
+        <div style={{ fontSize: 11, color: C.textDim, lineHeight: 1.5, marginBottom: 10 }}>
+          Your data lives only on this phone. Export a backup file now and then, and keep it in Files or iCloud Drive.
+          {" "}{lastBackup ? `Last backup: ${lastBackup.toLocaleDateString()}.` : "No backup yet."}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button disabled={busy} onClick={exportBackup} style={{ ...btn, background: C.yellow, color: "#000", border: "none", opacity: busy ? 0.6 : 1 }}>Export backup</button>
+          <button disabled={busy} onClick={() => fileRef.current && fileRef.current.click()} style={{ ...btn, background: C.bgRaised, color: C.text, border: `1px solid ${C.borderMid}`, opacity: busy ? 0.6 : 1 }}>Import backup</button>
+          <input ref={fileRef} type="file" accept="application/json,.json" onChange={importBackup} style={{ display: "none" }} />
+        </div>
+        {status && <div style={{ fontSize: 12, color: status.startsWith("✓") ? C.green : C.textMid, marginTop: 8 }}>{status}</div>}
+
+        <Label style={{ marginTop: 22, marginBottom: 0 }}>Show on Home</Label>
+        {homeRows.map(([k, icon, label, desc], i) => <Row key={k} k={k} icon={icon} label={label} desc={desc} last={i === homeRows.length - 1} />)}
+
+        <Label style={{ marginTop: 22, marginBottom: 0 }}>Journal features</Label>
+        {rows.map(([k, icon, label, desc], i) => <Row key={k} k={k} icon={icon} label={label} desc={desc} last={i === rows.length - 1} />)}
+        <div style={{ fontSize: 11, color: C.textDim, marginTop: 10 }}>Tip: tap a section title on Home (Tasks, Habits, Goals, Reflect) to fold it.</div>
       </div>
     </div>
   );
@@ -1058,6 +1184,25 @@ function SettingsPanel({ settings, setSettings, onClose }) {
 function YouTab({ goals, setGoals, habits, setHabits, journalEntries, weightHistory, identity, setIdentity, onOpenSettings }) {
   const calData = buildCalData(journalEntries);
   const streak = currentStreak(journalEntries);
+  // Stat cards, worked out from saved entries (one per day, the latest).
+  const statCards = (() => {
+    const days = entriesByDay(journalEntries);
+    const best = bestStreak(journalEntries);
+    const withHabits = days.filter(e => e.habitsTotal > 0);
+    const allHit = withHabits.filter(e => e.habitsDone === e.habitsTotal).length;
+    const cutoff30 = dayStart(TODAY).getTime() - 29 * 86400000, cutoff60 = cutoff30 - 30 * 86400000;
+    const last30 = withHabits.filter(e => e.date.getTime() >= cutoff30);
+    const done30 = last30.reduce((a, e) => a + e.habitsDone, 0), total30 = last30.reduce((a, e) => a + e.habitsTotal, 0);
+    const daysNow = days.filter(e => e.date.getTime() >= cutoff30).length;
+    const daysPrev = days.filter(e => e.date.getTime() >= cutoff60 && e.date.getTime() < cutoff30).length;
+    const diff = daysNow - daysPrev;
+    return [
+      ["🔥", "Best streak", best ? `${best} day${best === 1 ? "" : "s"}` : "—"],
+      ["✅", "Days all habits hit", withHabits.length ? `${allHit}` : "—"],
+      ["⚡", "Habit completion · 30d", total30 ? `${Math.round((done30 / total30) * 100)}%` : "—"],
+      ["📈", "Days logged vs prev 30d", days.length ? `${daysNow} (${diff >= 0 ? "+" : ""}${diff})` : "—"],
+    ];
+  })();
   const [editingMission, setEditingMission] = useState(false);
   const [editWhy, setEditWhy] = useState(identity.why);
   const [editMissionText, setEditMissionText] = useState(identity.mission);
@@ -1171,7 +1316,7 @@ function YouTab({ goals, setGoals, habits, setHabits, journalEntries, weightHist
             if (!d) return <div key={i} />;
             const key = `${year}-${month}-${d}`;
             const day = calData[key];
-            const isToday = d === TODAY.getDate();
+            const isToday = d === TODAY.getDate() && month === TODAY.getMonth() && year === TODAY.getFullYear();
             const isSelected = selectedDay === d;
             return (
               <div key={i} className="row-tap" onClick={() => setSelectedDay(isSelected ? null : d)} style={{ aspectRatio: "1", borderRadius: 8, background: day ? scoreColor(day.score) : C.bgRaised, border: isToday ? `2px solid ${C.yellow}` : isSelected ? `2px solid ${C.text}` : `1px solid ${C.border}`, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
@@ -1200,7 +1345,7 @@ function YouTab({ goals, setGoals, habits, setHabits, journalEntries, weightHist
       </Card>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 6 }}>
-        {[["🔥", "Best streak", "—"], ["✅", "All habits hit", "—"], ["⚡", "Completion rate", "—"], ["📈", "vs last month", "—"]].map(([ic, l, v]) => (
+        {statCards.map(([ic, l, v]) => (
           <div key={l} style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: "12px 14px" }}>
             <div style={{ fontSize: 18, marginBottom: 4 }}>{ic}</div>
             <div style={{ fontSize: 13, fontWeight: 700 }}>{v}</div>
@@ -1229,7 +1374,7 @@ function YouTab({ goals, setGoals, habits, setHabits, journalEntries, weightHist
               <>
                 <span style={{ fontSize: 18 }}>{h.icon}</span>
                 <div style={{ flex: 1 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{h.name}</div></div>
-                <span style={{ fontSize: 11, color: C.yellow }}>🔥 {h.streak}d</span>
+                <span style={{ fontSize: 11, color: C.yellow }}>🔥 {habitStreak(h.id, journalEntries)}d</span>
               </>
             )}
           </div>
@@ -1320,11 +1465,105 @@ function YouTab({ goals, setGoals, habits, setHabits, journalEntries, weightHist
 // ─── APP ROOT ─────────────────────────────────────────────────────────────────
 const STORAGE_KEY = "discipline-app-v1";
 const DRAFT_KEY = "discipline-app-draft-v1";
+const BACKUP_KEY = "lastBackup";
+
+// ─── IndexedDB storage ───────────────────────────────────────────────────────
+// Everything (state, today's draft, and media like photos/voice notes/videos)
+// lives in IndexedDB, which holds far more than localStorage and can store real
+// files. Falls back to localStorage if IndexedDB isn't available.
+const DB = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error("no idb"));
+    const r = indexedDB.open("discipline-app", 1);
+    r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv"); if (!d.objectStoreNames.contains("media")) d.createObjectStore("media"); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (store, mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction(store, mode); const st = t.objectStore(store); const out = fn(st); t.oncomplete = () => res(out instanceof IDBRequest ? out.result : undefined); t.onerror = () => rej(t.error); }); };
+  return {
+    get: (store, key) => tx(store, "readonly", st => st.get(key)),
+    set: (store, key, val) => tx(store, "readwrite", st => { st.put(val, key); }),
+    del: (store, key) => tx(store, "readwrite", st => { st.delete(key); }),
+    keys: (store) => tx(store, "readonly", st => st.getAllKeys()),
+    clear: (store) => tx(store, "readwrite", st => { st.clear(); }),
+    ok: () => open().then(() => true, () => false),
+  };
+})();
+let IDB_OK = false;
+let BOOT = { state: null, draft: null };
+const kvSave = (key, val) => {
+  if (IDB_OK) DB.set("kv", key, val).catch(() => {});
+  else { try { localStorage.setItem(key === "state" ? STORAGE_KEY : DRAFT_KEY, JSON.stringify(val)); } catch {} }
+};
+const mediaPut = (key, val) => IDB_OK ? DB.set("media", key, val).catch(() => {}) : Promise.resolve();
+const mediaGet = (key) => IDB_OK ? DB.get("media", key).catch(() => null) : Promise.resolve(null);
+const mediaDel = (key) => IDB_OK ? DB.del("media", key).catch(() => {}) : Promise.resolve();
+async function bootStorage() {
+  IDB_OK = await DB.ok();
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch {}
+  const fromLS = (k) => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : null; } catch { return null; } };
+  if (IDB_OK) {
+    let state = await DB.get("kv", "state").catch(() => null);
+    let draft = await DB.get("kv", "draft").catch(() => null);
+    // One-time move from the old localStorage storage.
+    if (!state) { const old = fromLS(STORAGE_KEY); if (old) { state = old; await DB.set("kv", "state", old).catch(() => {}); } }
+    if (!draft) { const old = fromLS(DRAFT_KEY); if (old) { draft = old; await DB.set("kv", "draft", old).catch(() => {}); } }
+    BOOT = { state, draft };
+  } else {
+    BOOT = { state: fromLS(STORAGE_KEY), draft: fromLS(DRAFT_KEY) };
+  }
+}
+const blobToDataURL = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+const dataURLToBlob = async (u) => (await fetch(u)).blob();
+// Loads an entry's saved media (photos, voice note, video) for display.
+function useEntryMedia(entry) {
+  const [m, setM] = useState({ photos: [], audio: null, video: null, loading: true });
+  useEffect(() => {
+    let alive = true; const urls = [];
+    (async () => {
+      const keys = entry.media || {};
+      const photos = [];
+      for (const k of keys.photos || []) { const v = await mediaGet(k); if (v) photos.push(typeof v === "string" ? v : (urls.push(URL.createObjectURL(v)), urls[urls.length - 1])); }
+      let audio = null, video = null;
+      if (keys.audio) { const v = await mediaGet(keys.audio); if (v) { audio = URL.createObjectURL(v); urls.push(audio); } }
+      if (keys.video) { const v = await mediaGet(keys.video); if (v) { video = URL.createObjectURL(v); urls.push(video); } }
+      if (alive) setM({ photos, audio, video, loading: false });
+    })();
+    return () => { alive = false; urls.forEach(u => URL.revokeObjectURL(u)); };
+  }, [entry.id]);
+  return m;
+}
+
+// ─── Stats helpers ───────────────────────────────────────────────────────────
+const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+// Latest entry per calendar day, newest first.
+const entriesByDay = (entries) => {
+  const map = new Map();
+  entries.forEach(e => { const k = dateKey(e.date); const cur = map.get(k); if (!cur || e.date > cur.date) map.set(k, e); });
+  return [...map.values()].sort((a, b) => b.date - a.date);
+};
+const bestStreak = (entries) => {
+  const days = [...new Set(entries.map(e => dayStart(e.date).getTime()))].sort((a, b) => a - b);
+  let best = 0, run = 0, prev = null;
+  days.forEach(t => { run = prev !== null && Math.round((t - prev) / 86400000) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = t; });
+  return best;
+};
+// A habit's streak = consecutive days (ending today, or yesterday if today isn't
+// saved yet) where the habit was checked in a saved entry. Missing a day breaks it.
+const habitStreak = (habitId, entries, doneToday) => {
+  const byDay = new Map();
+  entries.forEach(e => { const rec = (e.habitsSnapshot || []).find(h => h.id === habitId); if (rec) { const k = dateKey(e.date); byDay.set(k, byDay.get(k) || rec.done); } });
+  let streak = 0; const d = new Date(TODAY);
+  const todayKey = dateKey(d);
+  if (doneToday || byDay.get(todayKey)) { streak = 1; } else if (byDay.has(todayKey) && !byDay.get(todayKey)) { return 0; }
+  d.setDate(d.getDate() - 1);
+  while (byDay.get(dateKey(d))) { streak++; d.setDate(d.getDate() - 1); }
+  return streak;
+};
 function loadSaved() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const p = JSON.parse(raw);
+    if (!BOOT.state) return null;
+    const p = { ...BOOT.state };
     p.journalEntries = (p.journalEntries || []).map(e => ({ ...e, date: new Date(e.date) }));
     p.weightHistory = (p.weightHistory || []).map(w => ({ ...w, date: new Date(w.date) }));
     return p;
@@ -1340,9 +1579,8 @@ function loadSaved() {
 // else.
 function loadDraft() {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return null;
-    const d = JSON.parse(raw);
+    if (!BOOT.draft) return null;
+    const d = BOOT.draft;
     if (d.day === TODAY.toDateString()) return d;
     const prevDay = new Date(d.day);
     const daysElapsed = Math.max(1, Math.round((new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate()) - new Date(prevDay.getFullYear(), prevDay.getMonth(), prevDay.getDate())) / 86400000));
@@ -1351,6 +1589,7 @@ function loadDraft() {
   } catch { return null; }
 }
 
+const DEFAULT_SETTINGS = { voice: true, photo: true, journalPhoto: true, video: true, music: true, showWeek: true, showHabits: true, showGoals: true, showMood: true, showWeight: true, collapsed: {} };
 function App() {
   const saved = loadSaved();
   const [tab, setTab] = useState("home");
@@ -1359,7 +1598,7 @@ function App() {
   const [journalEntries, setJournalEntries] = useState(saved?.journalEntries ?? []);
   const [weightHistory, setWeightHistory] = useState(saved?.weightHistory ?? []);
   const [identity, setIdentity] = useState(saved?.identity ?? { why: "", mission: "" });
-  const [settings, setSettings] = useState(saved?.settings ?? { voice: true, photo: true, journalPhoto: true, video: true, music: true });
+  const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS, ...(saved?.settings || {}), collapsed: { ...(saved?.settings?.collapsed || {}) } });
   const [showSettings, setShowSettings] = useState(false);
   const [jump, setJump] = useState(null); // { date, fromHome }
 
@@ -1369,7 +1608,7 @@ function App() {
   // Home tab (unsaved tasks/mood/journal text) is intentionally left out —
   // it's finalized by hitting Save, same as before.
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ goals, habits, journalEntries, weightHistory, identity, settings })); } catch {}
+    kvSave("state", { goals, habits, journalEntries, weightHistory, identity, settings });
   }, [goals, habits, journalEntries, weightHistory, identity, settings]);
 
   const goToDay = (d) => { setJump({ date: d, fromHome: true }); setTab("journal"); };
@@ -1378,7 +1617,11 @@ function App() {
   // same day instead of the second save overwriting the first.
   const addEntry = (entry) => setJournalEntries(es => [...es, entry]);
   const updateEntry = (id, fields) => setJournalEntries(es => es.map(e => e.id === id ? { ...e, ...fields } : e));
-  const deleteEntry = (id) => setJournalEntries(es => es.filter(e => e.id !== id));
+  const deleteEntry = (id) => setJournalEntries(es => {
+    const e = es.find(x => x.id === id);
+    if (e && e.media) { (e.media.photos || []).forEach(mediaDel); if (e.media.audio) mediaDel(e.media.audio); if (e.media.video) mediaDel(e.media.video); }
+    return es.filter(x => x.id !== id);
+  });
   // Weigh-ins stay upsert-by-day: saving twice in one day updates that day's
   // weight instead of creating a duplicate data point.
   const addWeight = (w) => setWeightHistory(ws => { const i = ws.findIndex(x => sameDay(x.date, w.date)); if (i >= 0) { const c = [...ws]; c[i] = w; return c; } return [...ws, w]; });
@@ -1396,7 +1639,7 @@ function App() {
             what keeps a half-filled Home tab (tasks, draft journal, mood) intact
             when you switch away and back, instead of remounting from scratch. */}
         <div style={{ display: tab === "home" ? "block" : "none" }}>
-          <HomeTab habits={habits} setHabits={setHabits} goals={goals} setGoals={setGoals} settings={settings} goToDay={goToDay} journalEntries={journalEntries} addEntry={addEntry} addWeight={addWeight} />
+          <HomeTab habits={habits} setHabits={setHabits} goals={goals} setGoals={setGoals} settings={settings} setSettings={setSettings} onOpenSettings={() => setShowSettings(true)} goToDay={goToDay} journalEntries={journalEntries} addEntry={addEntry} addWeight={addWeight} />
         </div>
         <div style={{ display: tab === "journal" ? "block" : "none" }}>
           <JournalTab entries={journalEntries} jump={jump} clearJump={() => setJump(null)} goHome={() => setTab("home")} deleteEntry={deleteEntry} updateEntry={updateEntry} />
@@ -1415,12 +1658,13 @@ function App() {
         ))}
       </nav>
 
-      {showSettings && <SettingsPanel settings={settings} setSettings={setSettings} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsPanel settings={settings} setSettings={setSettings} onClose={() => setShowSettings(false)} journalEntries={journalEntries} />}
     </div>
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+// Load storage first (with a safety timeout so the app always opens).
+Promise.race([bootStorage(), new Promise(r => setTimeout(r, 3000))]).finally(() => ReactDOM.createRoot(document.getElementById("root")).render(<App />));
 </script>
 <script>
   if ("serviceWorker" in navigator) {
