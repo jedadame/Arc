@@ -490,8 +490,8 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, setSettings, on
     return { label: DAY_NAMES[i].slice(0, 1), date: d.getDate(), fullDate: d, today: sameDay(d, TODAY), hasEntry: hasEntryOn(journalEntries, d) };
   });
 
-  const handleProgressPhoto = (e) => { const file = e.target.files?.[0]; if (!file) return; const r = new FileReader(); r.onload = () => setProgressPhoto(r.result); r.readAsDataURL(file); };
-  const handleJournalPhoto = (e) => { const file = e.target.files?.[0]; if (!file) return; const r = new FileReader(); r.onload = () => setJournalPhoto(r.result); r.readAsDataURL(file); setShowAttachMenu(false); };
+  const handleProgressPhoto = async (e) => { const file = e.target.files?.[0]; if (!file) return; setProgressPhoto(await shrinkPhoto(file)); };
+  const handleJournalPhoto = async (e) => { const file = e.target.files?.[0]; if (!file) return; setShowAttachMenu(false); setJournalPhoto(await shrinkPhoto(file)); };
   const [videoFile, setVideoFile] = useState(null);
   const handleVideo = (e) => { const file = e.target.files?.[0]; if (!file) return; setVideo(URL.createObjectURL(file)); setVideoFile(file); setShowAttachMenu(false); };
   const removeVideo = () => { setVideo(null); setVideoFile(null); };
@@ -587,7 +587,8 @@ function HomeTab({ habits, setHabits, goals, setGoals, settings, setSettings, on
     const id = Date.now();
     // Save photos / voice note / video as real files alongside the entry.
     const media = { photos: [] };
-    if (progressPhoto) { const k = `photo-${id}-p`; media.photos.push(k); mediaPut(k, progressPhoto); }
+    // The progress photo is a once-a-day thing: every entry that day points to one saved copy.
+    if (progressPhoto) { const k = `photo-day-${dateKey(TODAY)}-p`; media.photos.push(k); mediaPut(k, progressPhoto); }
     if (journalPhoto) { const k = `photo-${id}-j`; media.photos.push(k); mediaPut(k, journalPhoto); }
     if (audioBlob) { media.audio = `audio-${id}`; mediaPut(media.audio, audioBlob); }
     if (videoFile) { media.video = `video-${id}`; mediaPut(media.video, videoFile); }
@@ -1091,6 +1092,8 @@ function SettingsPanel({ settings, setSettings, onClose, journalEntries }) {
   ];
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [usage, setUsage] = useState(null);
+  useEffect(() => { storageUsage().then(setUsage); }, []);
   const fileRef = useRef(null);
   const lastBackup = (() => { try { const t = localStorage.getItem(BACKUP_KEY); return t ? new Date(+t) : null; } catch { return null; } })();
 
@@ -1168,6 +1171,17 @@ function SettingsPanel({ settings, setSettings, onClose, journalEntries }) {
           <input ref={fileRef} type="file" accept="application/json,.json" onChange={importBackup} style={{ display: "none" }} />
         </div>
         {status && <div style={{ fontSize: 12, color: status.startsWith("✓") ? C.green : C.textMid, marginTop: 8 }}>{status}</div>}
+
+        <Label style={{ marginTop: 22, marginBottom: 6 }}>Storage</Label>
+        <div style={{ background: C.bgRaised, border: `1px solid ${C.border}`, borderRadius: 12, padding: "12px 14px" }}>
+          <div style={{ fontSize: 15, fontWeight: 900 }}>{usage ? `Using ${fmtBytes(usage.total)}` : "Calculating…"}</div>
+          {usage && <div style={{ fontSize: 11, color: C.textDim, marginTop: 4, lineHeight: 1.6 }}>
+            Photos {fmtBytes(usage.photos)} · Voice notes {fmtBytes(usage.audio)} · Videos {fmtBytes(usage.video)} · Entries {fmtBytes(usage.entries)}
+          </div>}
+          {usage && usage.total > 0 && <div style={{ display: "flex", height: 6, borderRadius: 99, overflow: "hidden", background: C.bg, marginTop: 8 }}>
+            {[[usage.photos, C.yellow], [usage.audio, C.purple], [usage.video, C.orange], [usage.entries, C.blue]].map(([v, c], i) => <div key={i} style={{ width: `${(v / usage.total) * 100}%`, background: c }} />)}
+          </div>}
+        </div>
 
         <Label style={{ marginTop: 22, marginBottom: 0 }}>Show on Home</Label>
         {homeRows.map(([k, icon, label, desc], i) => <Row key={k} k={k} icon={icon} label={label} desc={desc} last={i === homeRows.length - 1} />)}
@@ -1515,6 +1529,43 @@ async function bootStorage() {
 }
 const blobToDataURL = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
 const dataURLToBlob = async (u) => (await fetch(u)).blob();
+// Shrinks a photo to phone-screen size (max 1600px, JPEG) before saving — looks the
+// same in the app but uses ~15x less space. Falls back to the original if anything fails.
+const shrinkPhoto = (file, max = 1600, quality = 0.82) => new Promise((resolve) => {
+  const fallback = () => { const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(file); };
+  try {
+    const url = URL.createObjectURL(file); const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        c.getContext("2d").drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/jpeg", quality));
+      } catch { URL.revokeObjectURL(url); fallback(); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fallback(); };
+    img.src = url;
+  } catch { fallback(); }
+});
+// Adds up how much space the app's data uses, by type.
+async function storageUsage() {
+  const out = { photos: 0, audio: 0, video: 0, entries: 0, total: 0 };
+  try {
+    const state = IDB_OK ? await DB.get("kv", "state") : localStorage.getItem(STORAGE_KEY);
+    const draft = IDB_OK ? await DB.get("kv", "draft") : localStorage.getItem(DRAFT_KEY);
+    out.entries = new Blob([typeof state === "string" ? state : JSON.stringify(state || {})]).size + new Blob([typeof draft === "string" ? draft : JSON.stringify(draft || {})]).size;
+    if (IDB_OK) for (const k of await DB.keys("media")) {
+      const v = await DB.get("media", k);
+      const size = typeof v === "string" ? Math.round(v.length * 0.75) : (v && v.size) || 0;
+      if (k.startsWith("photo")) out.photos += size; else if (k.startsWith("audio")) out.audio += size; else if (k.startsWith("video")) out.video += size;
+    }
+  } catch {}
+  out.total = out.photos + out.audio + out.video + out.entries;
+  return out;
+}
+const fmtBytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + " MB" : b >= 1e3 ? Math.round(b / 1e3) + " KB" : b + " B";
 // Loads an entry's saved media (photos, voice note, video) for display.
 function useEntryMedia(entry) {
   const [m, setM] = useState({ photos: [], audio: null, video: null, loading: true });
@@ -1619,8 +1670,13 @@ function App() {
   const updateEntry = (id, fields) => setJournalEntries(es => es.map(e => e.id === id ? { ...e, ...fields } : e));
   const deleteEntry = (id) => setJournalEntries(es => {
     const e = es.find(x => x.id === id);
-    if (e && e.media) { (e.media.photos || []).forEach(mediaDel); if (e.media.audio) mediaDel(e.media.audio); if (e.media.video) mediaDel(e.media.video); }
-    return es.filter(x => x.id !== id);
+    const rest = es.filter(x => x.id !== id);
+    if (e && e.media) {
+      // Only delete files no other entry still uses (e.g. the shared daily progress photo).
+      const used = new Set(rest.flatMap(x => x.media ? [...(x.media.photos || []), x.media.audio, x.media.video].filter(Boolean) : []));
+      [...(e.media.photos || []), e.media.audio, e.media.video].filter(Boolean).forEach(k => { if (!used.has(k)) mediaDel(k); });
+    }
+    return rest;
   });
   // Weigh-ins stay upsert-by-day: saving twice in one day updates that day's
   // weight instead of creating a duplicate data point.
