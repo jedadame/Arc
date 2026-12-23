@@ -902,9 +902,11 @@ function JournalTab({ entries, jump, clearJump, goHome, deleteEntry, updateEntry
   };
   const inMood = (m) => moodFilter === "all" || (moodFilter === "high" && m >= 8) || (moodFilter === "mid" && m >= 5 && m < 8) || (moodFilter === "low" && m < 5);
   const inType = (e) => typeFilter === "all" || (typeFilter === "photo" && e.hasPhoto) || (typeFilter === "audio" && e.hasAudio);
-  const filtered = pinnedDate
-    ? entries.filter(e => sameDay(e.date, pinnedDate)).sort((a, b) => a.date - b.date)
-    : entries.filter(e => inRange(e.date) && inMood(e.mood) && inType(e) && (!search.trim() || e.text.toLowerCase().includes(search.toLowerCase())));
+  // Newest entries first.
+  const filtered = (pinnedDate
+    ? entries.filter(e => sameDay(e.date, pinnedDate))
+    : entries.filter(e => inRange(e.date) && inMood(e.mood) && inType(e) && (!search.trim() || e.text.toLowerCase().includes(search.toLowerCase())))
+  ).slice().sort((a, b) => b.date - a.date);
 
   const avgMood = filtered.length ? (filtered.reduce((a, e) => a + e.mood, 0) / filtered.length).toFixed(1) : "—";
   const totalWords = filtered.reduce((a, e) => a + e.words, 0);
@@ -1115,7 +1117,7 @@ function YouTab({ goals, setGoals, habits, setHabits, journalEntries, weightHist
         <div style={{ width: 72, height: 72, borderRadius: "50%", background: C.yellow, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 32, fontWeight: 900, color: "#000", flexShrink: 0, boxShadow: `0 0 30px ${C.yellowGlowStrong}` }}>J</div>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 26, fontWeight: 900 }}>Jed</div>
-          <div style={{ fontSize: 12, color: C.textMid, marginTop: 4 }}>{journalEntries.length ? `Day ${journalEntries.length} · 🔥 ${streak}d streak` : "Day 1 · Start your streak"}</div>
+          <div style={{ fontSize: 12, color: C.textMid, marginTop: 4 }}>{journalEntries.length ? `🔥 ${streak}d streak · ${journalEntries.length} ${journalEntries.length === 1 ? "entry" : "entries"}` : "Start your streak"}</div>
         </div>
         <button onClick={onOpenSettings} style={iconBtnStyle}>⚙</button>
       </div>
